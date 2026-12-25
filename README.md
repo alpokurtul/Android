@@ -1,12 +1,23 @@
 # Ada Paneli
 
-iPhone'daki Dinamik Ada'ya benzer, Android'de ekranın üstünde duran küçük bir panel.
-Dokununca genişleyip saat, tarih ve pil durumunu gösterir.
+Android'de ekranın üstünde duran, iPhone'un Dinamik Ada'sına benzer bir panel.
+Dokununca dalgalanarak açılır ve bir okyanus gibi kabarır.
+
+## Özellikler
+
+- **Kapalı hal:** Ortada saat. Fener açıksa sol tarafta turuncu nokta, zamanlayıcı çalışıyorsa sağda mavi nokta görünür.
+- **Dokun, aç:** Ada yay gibi büyür, alttan dalgalı bir okyanus yükselir. Tekrar dokununca kapanır.
+- **Şarj olayı:** Şarj kablosu takılınca ada kısa süre açılır, su seviyesi pil yüzdesini gösterir.
+- **Genişletilmiş hal:** Saat, tarih, pil durumu, fener düğmesi ve 5 dakikalık zamanlayıcı.
+- **Zamanlayıcı:** Süre aktıkça okyanus yükselir, süre dolunca titreşir.
+- **Düşük RAM'li telefonlar:** Okyanusun ikinci dalga katmanı ve sürekli animasyon kapatılır. Ada yine çalışır.
+- **Otomatik kapanma:** Genişletilmiş ada 8 saniye dokunulmazsa kendiliğinden kapanır.
 
 ## Gereksinimler
 
 - Android 8.0 (API 26) ve üzeri
 - "Diğer uygulamaların üzerinde göster" izni (uygulama ilk açılışta sorar)
+- Fener için kamera donanımında flaş
 
 ## APK'yı indirip kurmak
 
@@ -14,7 +25,7 @@ Dokununca genişleyip saat, tarih ve pil durumunu gösterir.
 2. Yeşil işaretli son çalışmanın altındaki **ada-paneli-apk** artifact'ini indir.
 3. İndirilen zip'i aç, içindeki `app-debug.apk` dosyasına dokun.
 4. Dosya yöneticisine veya tarayıcıya "Bilinmeyen uygulamaları yükle" izni ver.
-5. Kurduktan sonra uygulamayı aç, izni ver, **Paneli başlat**'a bas.
+5. Uygulamayı aç, izni ver, **Paneli başlat**'a bas.
 
 ## Eski sürümün üstüne kurulamıyorsa
 
@@ -48,7 +59,7 @@ Bu adım yapılınca bundan sonraki tüm sürümler eski sürümün üstüne kur
    | `KEY_ALIAS`         | `ada`                                     |
    | `KEY_PASSWORD`      | Anahtarın şifresi                         |
 
-4. `ada-paneli.jks` dosyasını ve `.b64` dosyasını güvenli bir yere yedekle.
+4. `ada-paneli.jks` ve `.b64` dosyalarını güvenli bir yere yedekle.
    Kaybedersen aynı imzayla bir daha güncelleme yapamazsın. Bu dosyalar repoya girmez (`.gitignore` engeller).
 
 ## Yerelde derlemek
@@ -61,5 +72,6 @@ Komut satırından: `gradle assembleDebug` (Gradle 8.9 ve JDK 17 gerekir).
 ```
 app/src/main/java/com/example/adapaneli/
   MainActivity.kt     İzin durumunu gösterir, paneli başlatır ve kapatır
-  IslandService.kt    Overlay panelini çizer, animasyonu ve bilgileri yönetir
+  IslandService.kt    Pencere, geçiş animasyonu, fener, zamanlayıcı, şarj olayı
+  IslandView.kt       Siyah ada, dalgalı okyanus, içerik ve dokunmalar
 ```

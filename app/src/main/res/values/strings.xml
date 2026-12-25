@@ -6,4 +6,8 @@
     <string name="btn_grant">İzin ver</string>
     <string name="btn_start">Paneli başlat</string>
     <string name="btn_stop">Paneli kapat</string>
+    <string name="btn_torch">Fener</string>
+    <string name="btn_timer">Zamanlayıcı 5 dk</string>
+    <string name="event_charging">Şarj oluyor</string>
+    <string name="event_done">Süre doldu</string>
 </resources>
