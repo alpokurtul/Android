@@ -1,0 +1,13 @@
+build/
+.gradle/
+.kotlin/
+.idea/
+*.iml
+local.properties
+
+# İmza anahtarları asla repoya girmesin
+*.jks
+*.keystore
+*.b64
+
+*.apk

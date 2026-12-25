@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="app_name">Ada Paneli</string>
+    <string name="status_granted">Overlay izni verildi. Paneli başlatabilirsin.</string>
+    <string name="status_denied">Önce \"Diğer uygulamaların üzerinde göster\" iznini ver.</string>
+    <string name="btn_grant">İzin ver</string>
+    <string name="btn_start">Paneli başlat</string>
+    <string name="btn_stop">Paneli kapat</string>
+</resources>
