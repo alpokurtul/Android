@@ -1,16 +1,19 @@
 package com.example.adapaneli
 
 import android.content.Context
+import android.graphics.Bitmap
 import android.graphics.Canvas
 import android.graphics.Color
 import android.graphics.LinearGradient
 import android.graphics.Paint
 import android.graphics.Path
+import android.graphics.Rect
 import android.graphics.RectF
 import android.graphics.Shader
 import android.graphics.Typeface
 import android.view.HapticFeedbackConstants
 import android.view.MotionEvent
+import android.view.VelocityTracker
 import android.view.View
 import android.view.ViewConfiguration
 import kotlin.math.PI
@@ -22,9 +25,9 @@ import kotlin.math.sin
  * Adanın çizimi ve dokunmaları. Boyut ve animasyon durumunu IslandService yönetir,
  * bu sınıf verilen durumu çizer.
  *
- * Üç görünüm var: kapalı (saat), olay (şarj, süre doldu) ve genişletilmiş (panel).
- * Genişletilmiş halde alttan dalgalı bir okyanus yükselir. Zamanlayıcı çalışırken
- * su seviyesi süreyle birlikte tamamen dolana kadar yükselir.
+ * Üç görünüm var: kapalı (saat ve küçük göstergeler), olay (şarj, şimdi çalıyor,
+ * süre doldu) ve genişletilmiş (saat veya müzik kartı, kontroller).
+ * Genişletilmiş halde alttan dalgalı bir okyanus yükselir.
  */
 class IslandView(context: Context) : View(context) {
 
@@ -32,6 +35,14 @@ class IslandView(context: Context) : View(context) {
         fun onPillTap()
         fun onTorchTap()
         fun onTimerTap()
+        fun onPrevTap()
+        fun onRewindTap()
+        fun onPlayPauseTap()
+        fun onForwardTap()
+        fun onNextTap()
+        fun onSeekFraction(fraction: Float)
+        fun onDragMove(offset: Float)
+        fun onDragEnd(offset: Float, velocityY: Float)
     }
 
     companion object {
@@ -43,9 +54,16 @@ class IslandView(context: Context) : View(context) {
         private const val HIT_PILL = 1
         private const val HIT_TORCH = 2
         private const val HIT_TIMER = 3
+        private const val HIT_PREV = 4
+        private const val HIT_REW = 5
+        private const val HIT_PLAY = 6
+        private const val HIT_FWD = 7
+        private const val HIT_NEXT = 8
+        private const val HIT_SEEK = 9
 
         // Genişletilmiş adada su yüzeyinin alttan oranı, zamanlayıcı yokken.
-        private const val EXPANDED_BASE_LEVEL = 0.34f
+        private const val EXPANDED_BASE_LEVEL = 0.26f
+        private const val EXPANDED_H_DP = 188f
     }
 
     private val density = resources.displayMetrics.density
@@ -72,10 +90,12 @@ class IslandView(context: Context) : View(context) {
     var timerLabel = ""
     var eventTitle = ""
     var eventValue = ""
+    var music: MusicHub.Snapshot? = null
     var expandedW = 360f * density
 
     private val labelTorch = context.getString(R.string.btn_torch)
     private val labelTimer = context.getString(R.string.btn_timer)
+    private val labelHint = context.getString(R.string.music_hint)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -83,17 +103,30 @@ class IslandView(context: Context) : View(context) {
     private val foam = Paint(Paint.ANTI_ALIAS_FLAG).apply {
         color = Color.argb(110, 170, 230, 255)
     }
+    private val bitmapPaint = Paint(Paint.ANTI_ALIAS_FLAG or Paint.FILTER_BITMAP_FLAG)
     private val pillPath = Path()
     private val wavePath = Path()
+    private val artPath = Path()
+    private val iconPath = Path()
     private val rect = RectF()
+    private val artRect = RectF()
+    private val srcRect = Rect()
     private val torchRect = RectF()
     private val timerRect = RectF()
+    private val prevRect = RectF()
+    private val rewRect = RectF()
+    private val playRect = RectF()
+    private val fwdRect = RectF()
+    private val nextRect = RectF()
+    private val seekRect = RectF()
     private val touchSlop = ViewConfiguration.get(context).scaledTouchSlop
 
     private var oceanKeyH = -1f
     private var pressedHit = HIT_NONE
     private var downX = 0f
-    private var downY = 0f
+    private var downRawY = 0f
+    private var dragging = false
+    private var velocityTracker: VelocityTracker? = null
 
     init {
         contentDescription = context.getString(R.string.app_name)
@@ -106,7 +139,7 @@ class IslandView(context: Context) : View(context) {
     }
 
     fun heightFor(mode: Int): Float = when (mode) {
-        MODE_EXPANDED -> dp(132f)
+        MODE_EXPANDED -> dp(EXPANDED_H_DP)
         MODE_EVENT -> dp(56f)
         else -> dp(36f)
     }
@@ -226,18 +259,40 @@ class IslandView(context: Context) : View(context) {
         setText(sp(15f), Color.WHITE, a, true, Paint.Align.CENTER)
         canvas.drawText(timeText, w / 2f, centerBaseline(h / 2f), paint)
 
+        // Sol: müzik varsa ekolayzır (durunca sönük çubuklar).
+        val m = music
+        if (m != null) drawEqualizer(canvas, dp(14f), h / 2f, a, m.playing)
+
+        // Sağ: fener ve zamanlayıcı noktaları.
+        var rx = w - dp(16f)
         if (torchOn) {
-            fill.style = Paint.Style.FILL
-            fill.color = Color.rgb(255, 176, 32)
-            fill.alpha = a255(a)
-            canvas.drawCircle(dp(16f), h / 2f, dp(3f), fill)
+            drawDot(canvas, rx, h / 2f, Color.rgb(255, 176, 32), a)
+            rx -= dp(12f)
         }
-        if (timerActive) {
-            fill.style = Paint.Style.FILL
-            fill.color = Color.rgb(77, 163, 255)
-            fill.alpha = a255(a)
-            canvas.drawCircle(w - dp(16f), h / 2f, dp(3f), fill)
+        if (timerActive) drawDot(canvas, rx, h / 2f, Color.rgb(77, 163, 255), a)
+    }
+
+    private fun drawEqualizer(canvas: Canvas, cx: Float, cy: Float, a: Float, playing: Boolean) {
+        val barW = dp(2.5f)
+        val gap = dp(2f)
+        val maxH = dp(12f)
+        fill.style = Paint.Style.FILL
+        fill.color = Color.WHITE
+        fill.alpha = a255(a)
+        for (i in 0 until 3) {
+            val level = if (playing) 0.35f + 0.65f * abs(sin(phase * 2f + i * 2.1f)) else 0.3f
+            val hgt = maxH * level
+            val x = cx + (i - 1) * (barW + gap)
+            rect.set(x - barW / 2f, cy - hgt / 2f, x + barW / 2f, cy + hgt / 2f)
+            canvas.drawRoundRect(rect, barW / 2f, barW / 2f, fill)
         }
+    }
+
+    private fun drawDot(canvas: Canvas, x: Float, y: Float, color: Int, a: Float) {
+        fill.style = Paint.Style.FILL
+        fill.color = color
+        fill.alpha = a255(a)
+        canvas.drawCircle(x, y, dp(3f), fill)
     }
 
     private fun drawEvent(canvas: Canvas, w: Float, h: Float, a: Float) {
@@ -247,9 +302,12 @@ class IslandView(context: Context) : View(context) {
 
         setText(sp(14f), Color.WHITE, a, false, Paint.Align.LEFT)
         canvas.drawText(eventTitle, ox + pad, centerBaseline(h / 2f), paint)
+        val leftW = paint.measureText(eventTitle)
 
-        setText(sp(16f), Color.WHITE, a, true, Paint.Align.RIGHT)
-        canvas.drawText(eventValue, ox + ew - pad, centerBaseline(h / 2f), paint)
+        // Sağ taraf kalan genişliğe sığacak kadar kısaltılır (örn. şarkı adı).
+        setText(sp(15f), Color.WHITE, a, true, Paint.Align.RIGHT)
+        val maxW = ew - pad * 2f - leftW - dp(12f)
+        canvas.drawText(fit(eventValue, maxW), ox + ew - pad, centerBaseline(h / 2f), paint)
     }
 
     private fun drawExpanded(canvas: Canvas, w: Float, a: Float) {
@@ -257,20 +315,203 @@ class IslandView(context: Context) : View(context) {
         val eh = heightFor(MODE_EXPANDED)
         val ox = (w - ew) / 2f
         val pad = dp(20f)
+        val m = music
 
-        setText(sp(40f), Color.WHITE, a, true, Paint.Align.LEFT)
-        val timeBase = pad - paint.ascent()
-        canvas.drawText(timeText, ox + pad, timeBase, paint)
+        if (m == null) {
+            setText(sp(40f), Color.WHITE, a, true, Paint.Align.LEFT)
+            val timeBase = pad - paint.ascent()
+            canvas.drawText(timeText, ox + pad, timeBase, paint)
 
-        setText(sp(14f), Color.WHITE, a * 0.75f, false, Paint.Align.LEFT)
-        canvas.drawText(dateText, ox + pad, timeBase + dp(22f), paint)
+            setText(sp(14f), Color.WHITE, a * 0.75f, false, Paint.Align.LEFT)
+            canvas.drawText(dateText, ox + pad, timeBase + dp(22f), paint)
 
-        drawBattery(canvas, ox + ew - pad, pad, a)
+            setText(sp(13f), Color.WHITE, a * 0.55f, false, Paint.Align.CENTER)
+            canvas.drawText(labelHint, ox + ew / 2f, centerBaseline(dp(118f)), paint)
+        } else {
+            setText(sp(13f), Color.WHITE, a * 0.75f, true, Paint.Align.LEFT)
+            canvas.drawText(timeText, ox + pad, centerBaseline(dp(24f)), paint)
+            drawMusicCard(canvas, ox, ew, a, m)
+        }
 
-        val btnH = dp(36f)
-        val btnTop = eh - dp(14f) - btnH
-        torchRect.set(ox + pad, btnTop, ox + pad + dp(128f), btnTop + btnH)
-        timerRect.set(ox + ew - pad - dp(176f), btnTop, ox + ew - pad, btnTop + btnH)
+        drawBattery(canvas, ox + ew - pad, dp(10f), a)
+        drawBottomButtons(canvas, ox, ew, eh, a)
+    }
+
+    private fun drawMusicCard(canvas: Canvas, ox: Float, ew: Float, a: Float, m: MusicHub.Snapshot) {
+        val pad = dp(20f)
+        val left = ox + pad
+        val right = ox + ew - pad
+        val center = ox + ew / 2f
+
+        // Albüm kapağı ve başlık
+        artRect.set(left, dp(40f), left + dp(48f), dp(88f))
+        drawArt(canvas, m.art, artRect, a)
+
+        val textLeft = artRect.right + dp(12f)
+        val textW = right - textLeft
+        setText(sp(16f), Color.WHITE, a, true, Paint.Align.LEFT)
+        canvas.drawText(fit(m.title, textW), textLeft, centerBaseline(dp(58f)), paint)
+        setText(sp(13f), Color.WHITE, a * 0.7f, false, Paint.Align.LEFT)
+        canvas.drawText(fit(m.artist, textW), textLeft, centerBaseline(dp(77f)), paint)
+
+        // İlerleme çubuğu
+        val pos = MusicHub.positionNow()
+        val dur = m.durationMs
+        val frac = if (dur > 0L) (pos.toFloat() / dur.toFloat()).coerceIn(0f, 1f) else 0f
+        val barH = dp(3f)
+        val barY = dp(98f)
+        seekRect.set(left, barY - dp(7f), right, barY + dp(7f))
+        fill.style = Paint.Style.FILL
+        fill.color = Color.WHITE
+        fill.alpha = a255(a * 0.25f)
+        rect.set(left, barY - barH / 2f, right, barY + barH / 2f)
+        canvas.drawRoundRect(rect, barH / 2f, barH / 2f, fill)
+        fill.alpha = a255(a)
+        rect.set(left, barY - barH / 2f, left + (right - left) * frac, barY + barH / 2f)
+        canvas.drawRoundRect(rect, barH / 2f, barH / 2f, fill)
+
+        // Süre: solda geçen, sağda kalan
+        setText(sp(11f), Color.WHITE, a * 0.7f, false, Paint.Align.LEFT)
+        canvas.drawText(formatTime(pos), left, centerBaseline(dp(114f)), paint)
+        setText(sp(11f), Color.WHITE, a * 0.7f, false, Paint.Align.RIGHT)
+        val remain = if (dur > 0L) "-" + formatTime((dur - pos).coerceAtLeast(0L)) else ""
+        canvas.drawText(remain, right, centerBaseline(dp(114f)), paint)
+
+        drawControls(canvas, center, dp(126f), a, m.playing)
+    }
+
+    private fun drawArt(canvas: Canvas, bmp: Bitmap?, r: RectF, a: Float) {
+        val radius = dp(12f)
+        artPath.reset()
+        artPath.addRoundRect(r, radius, radius, Path.Direction.CW)
+
+        canvas.save()
+        canvas.clipPath(artPath)
+        if (bmp != null && !bmp.isRecycled) {
+            // Kapağı ortadan kare kırp
+            val s = min(bmp.width, bmp.height)
+            val x0 = (bmp.width - s) / 2
+            val y0 = (bmp.height - s) / 2
+            srcRect.set(x0, y0, x0 + s, y0 + s)
+            bitmapPaint.alpha = a255(a)
+            canvas.drawBitmap(bmp, srcRect, r, bitmapPaint)
+        } else {
+            // Kapak yoksa sade bir nota simgesi
+            fill.style = Paint.Style.FILL
+            fill.color = Color.WHITE
+            fill.alpha = a255(a * 0.14f)
+            canvas.drawRect(r, fill)
+            fill.alpha = a255(a * 0.85f)
+            canvas.drawCircle(r.centerX() - dp(4f), r.centerY() + dp(8f), dp(7f), fill)
+            rect.set(
+                r.centerX() + dp(2f),
+                r.centerY() - dp(14f),
+                r.centerX() + dp(5f),
+                r.centerY() + dp(8f)
+            )
+            canvas.drawRect(rect, fill)
+        }
+        canvas.restore()
+    }
+
+    /** Geri, ileri, önceki, oynat/duraklat, sonraki. Alan dokunma için de hesaplanır. */
+    private fun drawControls(canvas: Canvas, cx: Float, cy: Float, a: Float, playing: Boolean) {
+        val side = dp(18f)
+        place(prevRect, cx - dp(92f), cy, side)
+        place(rewRect, cx - dp(46f), cy, side)
+        place(playRect, cx, cy, dp(22f))
+        place(fwdRect, cx + dp(46f), cy, side)
+        place(nextRect, cx + dp(92f), cy, side)
+
+        pressRing(canvas, prevRect, pressedHit == HIT_PREV, a)
+        pressRing(canvas, rewRect, pressedHit == HIT_REW, a)
+        pressRing(canvas, fwdRect, pressedHit == HIT_FWD, a)
+        pressRing(canvas, nextRect, pressedHit == HIT_NEXT, a)
+
+        fill.style = Paint.Style.FILL
+        fill.color = Color.WHITE
+        fill.alpha = a255(a)
+
+        // Önceki parça: çubuk + sola üçgen
+        val px = prevRect.centerX()
+        bar(canvas, px - dp(5f), cy, dp(6f), dp(2.5f))
+        triangle(canvas, px + dp(2f), cy, dp(6f), dp(7f), right = false)
+
+        // Sonraki parça: sağa üçgen + çubuk
+        val nx = nextRect.centerX()
+        triangle(canvas, nx - dp(2f), cy, dp(6f), dp(7f), right = true)
+        bar(canvas, nx + dp(5f), cy, dp(6f), dp(2.5f))
+
+        // 10 saniye geri ve ileri: çift üçgen
+        val rx = rewRect.centerX()
+        triangle(canvas, rx - dp(3.2f), cy, dp(6f), dp(6f), right = false)
+        triangle(canvas, rx + dp(3.2f), cy, dp(6f), dp(6f), right = false)
+        val fx = fwdRect.centerX()
+        triangle(canvas, fx - dp(3.2f), cy, dp(6f), dp(6f), right = true)
+        triangle(canvas, fx + dp(3.2f), cy, dp(6f), dp(6f), right = true)
+
+        // Oynat / duraklat: beyaz daire içinde siyah simge
+        fill.style = Paint.Style.FILL
+        fill.color = Color.WHITE
+        fill.alpha = a255(a * 0.95f)
+        canvas.drawCircle(playRect.centerX(), playRect.centerY(), playRect.width() / 2f, fill)
+        fill.color = Color.BLACK
+        fill.alpha = a255(a)
+        if (playing) {
+            bar(canvas, cx - dp(4f), cy, dp(8f), dp(3.5f))
+            bar(canvas, cx + dp(4f), cy, dp(8f), dp(3.5f))
+        } else {
+            triangle(canvas, cx + dp(2f), cy, dp(9f), dp(9f), right = true)
+        }
+        fill.color = Color.WHITE
+        fill.alpha = a255(a)
+    }
+
+    private fun place(r: RectF, cx: Float, cy: Float, half: Float) {
+        r.set(cx - half, cy - half, cx + half, cy + half)
+    }
+
+    private fun pressRing(canvas: Canvas, r: RectF, pressed: Boolean, a: Float) {
+        if (!pressed) return
+        fill.style = Paint.Style.FILL
+        fill.color = Color.WHITE
+        fill.alpha = a255(a * 0.22f)
+        canvas.drawCircle(r.centerX(), r.centerY(), r.width() / 2f, fill)
+    }
+
+    /** Üçgen: halfH dikey yarı yükseklik, width yatay genişlik. */
+    private fun triangle(
+        canvas: Canvas,
+        cx: Float,
+        cy: Float,
+        halfH: Float,
+        width: Float,
+        right: Boolean
+    ) {
+        iconPath.reset()
+        if (right) {
+            iconPath.moveTo(cx - width / 2f, cy - halfH)
+            iconPath.lineTo(cx + width / 2f, cy)
+            iconPath.lineTo(cx - width / 2f, cy + halfH)
+        } else {
+            iconPath.moveTo(cx + width / 2f, cy - halfH)
+            iconPath.lineTo(cx - width / 2f, cy)
+            iconPath.lineTo(cx + width / 2f, cy + halfH)
+        }
+        iconPath.close()
+        canvas.drawPath(iconPath, fill)
+    }
+
+    private fun bar(canvas: Canvas, cx: Float, cy: Float, halfH: Float, w: Float) {
+        canvas.drawRect(cx - w / 2f, cy - halfH, cx + w / 2f, cy + halfH, fill)
+    }
+
+    private fun drawBottomButtons(canvas: Canvas, ox: Float, ew: Float, eh: Float, a: Float) {
+        val pad = dp(20f)
+        val btnH = dp(32f)
+        val cy = eh - dp(24f)
+        torchRect.set(ox + pad, cy - btnH / 2f, ox + pad + dp(104f), cy + btnH / 2f)
+        timerRect.set(ox + ew - pad - dp(160f), cy - btnH / 2f, ox + ew - pad, cy + btnH / 2f)
         drawButton(canvas, torchRect, labelTorch, torchOn, pressedHit == HIT_TORCH, a)
         drawButton(
             canvas,
@@ -348,7 +589,7 @@ class IslandView(context: Context) : View(context) {
         fill.alpha = a255(a * k)
         canvas.drawRoundRect(r, radius, radius, fill)
 
-        setText(sp(14f), if (active) Color.BLACK else Color.WHITE, a, true, Paint.Align.CENTER)
+        setText(sp(13f), if (active) Color.BLACK else Color.WHITE, a, true, Paint.Align.CENTER)
         canvas.drawText(label, r.centerX(), centerBaseline(r.centerY()), paint)
     }
 
@@ -361,43 +602,109 @@ class IslandView(context: Context) : View(context) {
         paint.textAlign = align
     }
 
+    /** Metni verilen genişliğe sığdırır; sığmazsa sonuna üç nokta koyar. Yazı boyutu önceden ayarlı olmalı. */
+    private fun fit(text: String, maxW: Float): String {
+        if (text.isEmpty()) return text
+        if (paint.measureText(text) <= maxW) return text
+        val ell = "…"
+        val room = maxW - paint.measureText(ell)
+        if (room <= 0f) return ell
+        val n = paint.breakText(text, true, room, null)
+        return text.substring(0, n) + ell
+    }
+
+    private fun formatTime(ms: Long): String {
+        val s = ms.coerceAtLeast(0L) / 1000L
+        return "%d:%02d".format(s / 60L, s % 60L)
+    }
+
     private fun centerBaseline(cy: Float): Float = cy - (paint.ascent() + paint.descent()) / 2f
 
     private fun hitTest(x: Float, y: Float): Int {
         val interactive = toMode == MODE_EXPANDED && progress >= 0.95f
         if (interactive) {
+            if (music != null) {
+                if (prevRect.contains(x, y)) return HIT_PREV
+                if (rewRect.contains(x, y)) return HIT_REW
+                if (playRect.contains(x, y)) return HIT_PLAY
+                if (fwdRect.contains(x, y)) return HIT_FWD
+                if (nextRect.contains(x, y)) return HIT_NEXT
+                if (seekRect.contains(x, y)) return HIT_SEEK
+            }
             if (torchRect.contains(x, y)) return HIT_TORCH
             if (timerRect.contains(x, y)) return HIT_TIMER
         }
         return HIT_PILL
     }
 
-    private fun dispatch(hit: Int) {
+    private fun dispatch(hit: Int, x: Float) {
         val l = listener ?: return
         when (hit) {
             HIT_TORCH -> l.onTorchTap()
             HIT_TIMER -> l.onTimerTap()
+            HIT_PREV -> l.onPrevTap()
+            HIT_REW -> l.onRewindTap()
+            HIT_PLAY -> l.onPlayPauseTap()
+            HIT_FWD -> l.onForwardTap()
+            HIT_NEXT -> l.onNextTap()
+            HIT_SEEK -> l.onSeekFraction(((x - seekRect.left) / seekRect.width()).coerceIn(0f, 1f))
             else -> l.onPillTap()
         }
+    }
+
+    /**
+     * Dikey sürükleme ham (ekran) koordinatıyla ölçülür, çünkü pencere sürüklenirken
+     * yerel koordinatlar kayar. Aşağı yönde hafif direnç uygulanır.
+     */
+    private fun dragOffset(dy: Float): Float = if (dy < 0f) dy else dy * 0.25f
+
+    private fun recycleVelocity() {
+        velocityTracker?.recycle()
+        velocityTracker = null
     }
 
     override fun onTouchEvent(event: MotionEvent): Boolean {
         when (event.actionMasked) {
             MotionEvent.ACTION_DOWN -> {
                 downX = event.x
-                downY = event.y
+                downRawY = event.rawY
+                dragging = false
                 pressedHit = hitTest(event.x, event.y)
+                recycleVelocity()
+                velocityTracker = VelocityTracker.obtain().also { it.addMovement(event) }
                 invalidate()
                 return true
             }
             MotionEvent.ACTION_MOVE -> {
-                if (abs(event.x - downX) > touchSlop || abs(event.y - downY) > touchSlop) {
-                    pressedHit = HIT_NONE
+                velocityTracker?.addMovement(event)
+                val dy = event.rawY - downRawY
+                val dx = event.x - downX
+                if (!dragging) {
+                    if (abs(dy) > touchSlop && abs(dy) > abs(dx)) {
+                        dragging = true
+                        pressedHit = HIT_NONE
+                    } else if (abs(dx) > touchSlop) {
+                        pressedHit = HIT_NONE
+                    }
                     invalidate()
                 }
+                if (dragging) listener?.onDragMove(dragOffset(dy))
                 return true
             }
             MotionEvent.ACTION_UP -> {
+                velocityTracker?.addMovement(event)
+                velocityTracker?.computeCurrentVelocity(1000)
+                val vy = velocityTracker?.yVelocity ?: 0f
+                recycleVelocity()
+
+                if (dragging) {
+                    dragging = false
+                    pressedHit = HIT_NONE
+                    listener?.onDragEnd(dragOffset(event.rawY - downRawY), vy)
+                    invalidate()
+                    return true
+                }
+
                 val hit = if (pressedHit != HIT_NONE && hitTest(event.x, event.y) == pressedHit) {
                     pressedHit
                 } else {
@@ -407,11 +714,16 @@ class IslandView(context: Context) : View(context) {
                 invalidate()
                 if (hit != HIT_NONE) {
                     performHapticFeedback(HapticFeedbackConstants.CONTEXT_CLICK)
-                    dispatch(hit)
+                    dispatch(hit, event.x)
                 }
                 return true
             }
             MotionEvent.ACTION_CANCEL -> {
+                recycleVelocity()
+                if (dragging) {
+                    dragging = false
+                    listener?.onDragEnd(dragOffset(event.rawY - downRawY), 0f)
+                }
                 pressedHit = HIT_NONE
                 invalidate()
                 return true

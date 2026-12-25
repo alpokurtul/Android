@@ -10,4 +10,23 @@
     <string name="btn_timer">Zamanlayıcı 5 dk</string>
     <string name="event_charging">Şarj oluyor</string>
     <string name="event_done">Süre doldu</string>
+    <string name="event_now_playing">Şimdi çalıyor</string>
+    <string name="music_hint">Müzik çalınca kontroller burada görünür</string>
+
+    <string name="section_overlay">1. Ada paneli</string>
+    <string name="section_music">2. Müzik kontrolü</string>
+    <string name="section_gaze">3. Göz temasıyla açılış</string>
+
+    <string name="music_listener_label">Ada Paneli müzik erişimi</string>
+    <string name="btn_notification_access">Müzik erişimini ver</string>
+    <string name="music_status_ok">Müzik erişimi açık. Spotify gibi medya oynatıcılar adada görünür.</string>
+    <string name="music_status_missing">Müzik kontrolü için bildirim erişimi gerekli.</string>
+
+    <string name="btn_gaze_start">Göz temasında aç</string>
+    <string name="btn_gaze_stop">Göz temasını kapat</string>
+    <string name="gaze_status_on">Ön kamera açık. İki gözle kameraya bakınca ada açılır.</string>
+    <string name="gaze_status_off">Göz temasıyla açılış kapalı.</string>
+    <string name="gaze_channel">Göz temas algılama</string>
+    <string name="gaze_title">Göz temas algılama açık</string>
+    <string name="gaze_text">Ön kamera yalnızca bu bildirim açıkken çalışır.</string>
 </resources>

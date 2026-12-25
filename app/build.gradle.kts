@@ -16,8 +16,8 @@ android {
         applicationId = "com.example.adapaneli"
         minSdk = 26
         targetSdk = 34
-        versionCode = 2
-        versionName = "0.2"
+        versionCode = 3
+        versionName = "0.3"
     }
 
     signingConfigs {
@@ -49,4 +49,20 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+dependencies {
+    // ServiceCompat, NotificationCompat, ContextCompat
+    implementation("androidx.core:core:1.13.1")
+    // LifecycleService: kamera bağlaması için yaşam döngüsü sahibi servis
+    implementation("androidx.lifecycle:lifecycle-service:2.8.7")
+
+    // Ön kamera görüntü analizi
+    val cameraxVersion = "1.3.4"
+    implementation("androidx.camera:camera-core:$cameraxVersion")
+    implementation("androidx.camera:camera-camera2:$cameraxVersion")
+    implementation("androidx.camera:camera-lifecycle:$cameraxVersion")
+
+    // Yüz ve göz algılama (baş yönü, göz açıklığı)
+    implementation("com.google.mlkit:face-detection:16.1.7")
 }

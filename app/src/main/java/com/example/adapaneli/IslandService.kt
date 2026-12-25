@@ -22,6 +22,7 @@ import android.os.Vibrator
 import android.provider.Settings
 import android.view.Gravity
 import android.view.WindowManager
+import android.view.animation.AccelerateInterpolator
 import android.view.animation.DecelerateInterpolator
 import android.view.animation.LinearInterpolator
 import android.view.animation.OvershootInterpolator
@@ -33,14 +34,19 @@ import kotlin.math.min
 import kotlin.math.roundToInt
 
 /**
- * Ekranın üstündeki adayı yönetir: pencere, geçiş animasyonu, fener,
- * zamanlayıcı, şarj olayı ve saat. Çizim IslandView'da.
+ * Ekranın üstündeki adayı yönetir: pencere, geçiş animasyonu, fener, zamanlayıcı,
+ * şarj olayı, müzik kontrolü ve sürükleyerek kapatma. Çizim IslandView'da.
+ *
+ * Kapatılan ada pencereden çıkarılır ama servis çalışmaya devam eder. Müzik değişince,
+ * şarj takılınca, zamanlayıcı bitince ya da göz temasında ada yeniden gelir.
  */
 class IslandService : Service(), IslandView.Listener {
 
     private val handler = Handler(Looper.getMainLooper())
-    private var showing = false
+
+    private var attached = false   // pencere ekranda mı
     private var lowRam = false
+    private var restY = 0          // dinlenme konumu (üst boşluk)
 
     private lateinit var wm: WindowManager
     private lateinit var view: IslandView
@@ -49,6 +55,8 @@ class IslandService : Service(), IslandView.Listener {
     private var transition: ValueAnimator? = null
     private var ocean: ValueAnimator? = null
     private var ripple: ValueAnimator? = null
+    private var snap: ValueAnimator? = null
+    private var dismissAnim: ValueAnimator? = null
 
     private var cameraManager: CameraManager? = null
     private var torchId: String? = null
@@ -56,6 +64,9 @@ class IslandService : Service(), IslandView.Listener {
 
     // Zamanlayıcı: bitiş zamanı elapsedRealtime cinsinden, 0 ise çalışmıyor
     private var timerEndAt = 0L
+
+    // Son gösterilen parça; değişince "Şimdi çalıyor" olayı çıkar
+    private var lastTrackKey: String? = null
 
     private val clockTick = object : Runnable {
         override fun run() {
@@ -67,14 +78,16 @@ class IslandService : Service(), IslandView.Listener {
     private val timerTick = Runnable { onTimerTick() }
 
     private val autoCollapse = Runnable {
-        if (!timerRunning()) transitionTo(IslandView.MODE_COLLAPSED)
+        // Zamanlayıcı çalışırken genişletilmiş ada açık kalır.
+        val keepOpen = view.toMode == IslandView.MODE_EXPANDED && timerRunning()
+        if (!keepOpen) transitionTo(IslandView.MODE_COLLAPSED)
     }
 
     private val powerReceiver = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_POWER_CONNECTED) {
-                readBattery()
-                showEvent(getString(R.string.event_charging), "%${view.batteryPercent}")
+                val pct = readBattery()
+                showEvent(getString(R.string.event_charging), if (pct >= 0) "%$pct" else "")
             }
         }
     }
@@ -83,13 +96,23 @@ class IslandService : Service(), IslandView.Listener {
         override fun onTorchModeChanged(cameraId: String, enabled: Boolean) {
             if (cameraId == torchId) {
                 torchOn = enabled
-                view.torchOn = enabled
-                view.invalidate()
+                if (::view.isInitialized) {
+                    view.torchOn = enabled
+                    view.invalidate()
+                }
             }
         }
     }
 
     override fun onBind(intent: Intent?): IBinder? = null
+
+    override fun onCreate() {
+        super.onCreate()
+        registerReceiver(powerReceiver, IntentFilter(Intent.ACTION_POWER_CONNECTED))
+        setupTorch()
+        MusicHub.onChange = { onMusicChanged() }
+        lastTrackKey = MusicHub.snapshot?.let { trackKey(it) }
+    }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         // İzin sonradan kaldırılmış olabilir; addView o durumda çöker.
@@ -97,11 +120,16 @@ class IslandService : Service(), IslandView.Listener {
             stopSelf()
             return START_NOT_STICKY
         }
-        if (!showing) showIsland()
+        attachView()
+        if (intent?.action == ACTION_GAZE_SHOW) showExpanded()
         return START_STICKY
     }
 
-    private fun showIsland() {
+    // --- Pencere ---
+
+    /** View'ı bir kez kurar. Pencere sonradan kaldırılıp yeniden eklenebilir. */
+    private fun ensureView() {
+        if (::view.isInitialized) return
         wm = getSystemService(WINDOW_SERVICE) as WindowManager
         lowRam = (getSystemService(ACTIVITY_SERVICE) as ActivityManager).isLowRamDevice
 
@@ -111,6 +139,7 @@ class IslandService : Service(), IslandView.Listener {
         view.lowRam = lowRam
         view.expandedW = min(dp(360f), screenW - dp(24f))
 
+        restY = topOffset()
         lp = WindowManager.LayoutParams(
             view.widthFor(IslandView.MODE_COLLAPSED).roundToInt(),
             view.heightFor(IslandView.MODE_COLLAPSED).roundToInt(),
@@ -120,7 +149,29 @@ class IslandService : Service(), IslandView.Listener {
             PixelFormat.TRANSLUCENT
         )
         lp.gravity = Gravity.TOP or Gravity.CENTER_HORIZONTAL
-        lp.y = topOffset()
+        lp.y = restY
+    }
+
+    /** Adayı ekrana koyar. Zaten ekrandaysa, kapanma animasyonunu iptal edip hemen geri alır. */
+    private fun attachView() {
+        ensureView()
+        if (attached) {
+            if (dismissAnim?.isRunning == true) {
+                dismissAnim?.cancel()
+                dismissAnim = null
+                lp.y = restY
+                applyLayout()
+            }
+            return
+        }
+
+        view.fromMode = IslandView.MODE_COLLAPSED
+        view.toMode = IslandView.MODE_COLLAPSED
+        view.progress = 1f
+        view.rippleStrength = 0f
+        lp.width = view.widthFor(IslandView.MODE_COLLAPSED).roundToInt()
+        lp.height = view.heightFor(IslandView.MODE_COLLAPSED).roundToInt()
+        lp.y = restY
 
         try {
             wm.addView(view, lp)
@@ -128,19 +179,98 @@ class IslandService : Service(), IslandView.Listener {
             stopSelf()
             return
         }
-        showing = true
+        attached = true
 
         readBattery()
         refreshClock()
+        handler.removeCallbacks(clockTick)
         handler.postDelayed(clockTick, CLOCK_MS)
-        registerReceiver(powerReceiver, IntentFilter(Intent.ACTION_POWER_CONNECTED))
-        setupTorch()
+        view.music = MusicHub.snapshot
+        refreshPhase()
+        view.invalidate()
+    }
+
+    /** Adayı pencereden çıkarır. Zamanlayıcı ve müzik takibi sürer. */
+    private fun detachView() {
+        if (!attached) return
+        attached = false
+        dismissAnim = null
+        transition?.cancel()
+        transition = null
+        snap?.cancel()
+        snap = null
+        ripple?.cancel()
+        ripple = null
+        stopOcean()
+        handler.removeCallbacks(autoCollapse)
+        handler.removeCallbacks(clockTick)
+        runCatching { wm.removeView(view) }
+    }
+
+    private fun applyLayout() {
+        if (!attached) return
+        runCatching { wm.updateViewLayout(view, lp) }
+    }
+
+    // --- Sürükleyerek kapatma ---
+
+    override fun onDragMove(offset: Float) {
+        if (!attached) return
+        snap?.cancel()
+        lp.y = restY + offset.roundToInt()
+        applyLayout()
+    }
+
+    override fun onDragEnd(offset: Float, velocityY: Float) {
+        if (!attached) return
+        // Yukarı yeterince çekildiyse ya da hızlı yukarı savrulduysa kapat.
+        if (offset < -dp(40f) || velocityY < -dp(700f)) {
+            dismissIsland()
+        } else {
+            snapBack(offset)
+        }
+    }
+
+    private fun dismissIsland() {
+        if (!attached) return
+        transition?.cancel()
+        snap?.cancel()
+        handler.removeCallbacks(autoCollapse)
+        val endY = -(lp.height + dp(32f).roundToInt())
+        dismissAnim?.cancel()
+        dismissAnim = ValueAnimator.ofInt(lp.y, endY).apply {
+            duration = DISMISS_MS
+            interpolator = AccelerateInterpolator()
+            addUpdateListener { a ->
+                lp.y = a.animatedValue as Int
+                applyLayout()
+            }
+            addListener(object : AnimatorListenerAdapter() {
+                override fun onAnimationEnd(animation: Animator) {
+                    detachView()
+                }
+            })
+            start()
+        }
+    }
+
+    private fun snapBack(from: Float) {
+        snap?.cancel()
+        snap = ValueAnimator.ofFloat(from, 0f).apply {
+            duration = SNAP_MS
+            interpolator = OvershootInterpolator(1.2f)
+            addUpdateListener { a ->
+                lp.y = restY + (a.animatedValue as Float).roundToInt()
+                applyLayout()
+            }
+            start()
+        }
     }
 
     // --- Geçiş ---
 
     private fun transitionTo(target: Int) {
-        if (!showing) return
+        if (!attached) return
         transition?.cancel()
 
         val fromW = lp.width.toFloat()
@@ -165,7 +295,7 @@ class IslandService : Service(), IslandView.Listener {
                 view.progress = t.coerceIn(0f, 1f)
                 lp.width = (fromW + (toW - fromW) * t).roundToInt()
                 lp.height = (fromH + (toH - fromH) * t).roundToInt()
-                wm.updateViewLayout(view, lp)
+                applyLayout()
             }
             addListener(object : AnimatorListenerAdapter() {
                 private var cancelled = false
@@ -178,7 +308,7 @@ class IslandService : Service(), IslandView.Listener {
                     if (cancelled) return
                     view.fromMode = view.toMode
                     view.progress = 1f
-                    if (view.toMode == IslandView.MODE_COLLAPSED) stopOcean()
+                    refreshPhase()
                     view.invalidate()
                 }
             })
@@ -200,6 +330,7 @@ class IslandService : Service(), IslandView.Listener {
         }
     }
 
+    /** Dalga fazını sürdürür. Genişletilmiş adada ya da müzik çalarken açık kalır. */
     private fun startOcean() {
         if (lowRam || ocean != null) return
         ocean = ValueAnimator.ofFloat(0f, (2.0 * PI).toFloat()).apply {
@@ -220,6 +351,12 @@ class IslandService : Service(), IslandView.Listener {
         ocean = null
     }
 
+    private fun refreshPhase() {
+        val needed = attached &&
+            (view.toMode == IslandView.MODE_EXPANDED || MusicHub.snapshot?.playing == true)
+        if (needed) startOcean() else stopOcean()
+    }
+
     private fun scheduleAutoCollapse() {
         handler.removeCallbacks(autoCollapse)
         val mode = view.toMode
@@ -232,8 +369,9 @@ class IslandService : Service(), IslandView.Listener {
 
     // --- Olaylar ---
 
+    /** Adayı açar (gerekirse ekrana koyar) ve kısa bir olay gösterir. */
     private fun showEvent(title: String, value: String) {
-        if (!showing) return
+        attachView()
         view.eventTitle = title
         view.eventValue = value
         if (view.toMode != IslandView.MODE_EVENT) {
@@ -242,6 +380,70 @@ class IslandService : Service(), IslandView.Listener {
             view.invalidate()
             scheduleAutoCollapse()
         }
+    }
+
+    private fun showExpanded() {
+        attachView()
+        if (view.toMode != IslandView.MODE_EXPANDED) {
+            transitionTo(IslandView.MODE_EXPANDED)
+        } else {
+            scheduleAutoCollapse()
+        }
+    }
+
+    // --- Müzik ---
+
+    private fun trackKey(s: MusicHub.Snapshot): String = "${s.title}|${s.artist}"
+
+    private fun onMusicChanged() {
+        val s = MusicHub.snapshot
+        if (::view.isInitialized) view.music = s
+
+        val key = s?.let { trackKey(it) }
+        val newTrack = key != null && key != lastTrackKey
+        lastTrackKey = key
+
+        // Yeni parça başladıysa ada kısaca "Şimdi çalıyor" der. Genişletilmiş paneli bölmez.
+        if (newTrack && s != null && s.playing &&
+            (!attached || view.toMode != IslandView.MODE_EXPANDED)
+        ) {
+            showEvent(getString(R.string.event_now_playing), s.title)
+        }
+
+        if (attached) {
+            refreshPhase()
+            view.invalidate()
+        }
+    }
+
+    override fun onPrevTap() {
+        MusicHub.previous()
+        scheduleAutoCollapse()
+    }
+
+    override fun onRewindTap() {
+        MusicHub.seekBy(-REWIND_MS)
+        scheduleAutoCollapse()
+    }
+
+    override fun onPlayPauseTap() {
+        MusicHub.playPause()
+        scheduleAutoCollapse()
+    }
+
+    override fun onForwardTap() {
+        MusicHub.seekBy(REWIND_MS)
+        scheduleAutoCollapse()
+    }
+
+    override fun onNextTap() {
+        MusicHub.next()
+        scheduleAutoCollapse()
+    }
+
+    override fun onSeekFraction(fraction: Float) {
+        MusicHub.seekFraction(fraction)
+        scheduleAutoCollapse()
     }
 
     // --- Dokunmalar (IslandView.Listener) ---
@@ -336,7 +538,7 @@ class IslandService : Service(), IslandView.Listener {
     // --- Saat, pil, şarj ---
 
     private fun refreshClock() {
-        if (!showing) return
+        if (!::view.isInitialized) return
         val now = Date()
         view.timeText = SimpleDateFormat("HH:mm", Locale.getDefault()).format(now)
         view.dateText = SimpleDateFormat("d MMMM EEEE", TR_LOCALE).format(now)
@@ -344,14 +546,20 @@ class IslandService : Service(), IslandView.Listener {
         view.invalidate()
     }
 
-    private fun readBattery() {
-        val status = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return
+    /** Pil yüzdesini okur, görünümü günceller ve yüzdeyi döndürür (bilinmiyorsa -1). */
+    private fun readBattery(): Int {
+        val status = registerReceiver(null, IntentFilter(Intent.ACTION_BATTERY_CHANGED)) ?: return -1
         val level = status.getIntExtra(BatteryManager.EXTRA_LEVEL, -1)
         val scale = status.getIntExtra(BatteryManager.EXTRA_SCALE, -1)
         val state = status.getIntExtra(BatteryManager.EXTRA_STATUS, -1)
-        if (level >= 0 && scale > 0) view.batteryPercent = level * 100 / scale
-        view.charging = state == BatteryManager.BATTERY_STATUS_CHARGING ||
+        val pct = if (level >= 0 && scale > 0) level * 100 / scale else -1
+        val isCharging = state == BatteryManager.BATTERY_STATUS_CHARGING ||
             state == BatteryManager.BATTERY_STATUS_FULL
+        if (::view.isInitialized) {
+            if (pct >= 0) view.batteryPercent = pct
+            view.charging = isCharging
+        }
+        return pct
     }
 
     // --- Yardımcılar ---
@@ -367,13 +575,18 @@ class IslandService : Service(), IslandView.Listener {
     private fun dp(v: Float): Float = v * resources.displayMetrics.density
 
     override fun onDestroy() {
+        MusicHub.onChange = null
         handler.removeCallbacksAndMessages(null)
         transition?.cancel()
         ocean?.cancel()
         ripple?.cancel()
+        snap?.cancel()
+        dismissAnim?.cancel()
         transition = null
         ocean = null
         ripple = null
+        snap = null
+        dismissAnim = null
 
         runCatching { unregisterReceiver(powerReceiver) }
 
@@ -384,14 +597,17 @@ class IslandService : Service(), IslandView.Listener {
             runCatching { cm.unregisterTorchCallback(torchCallback) }
         }
 
-        if (showing) {
+        if (attached) {
             runCatching { wm.removeView(view) }
-            showing = false
+            attached = false
         }
         super.onDestroy()
     }
 
     companion object {
+        /** GazeService bu eylemle paneli genişletir. */
+        const val ACTION_GAZE_SHOW = "com.example.adapaneli.GAZE_SHOW"
+
         private const val CLOCK_MS = 15_000L
         private const val TIMER_MS = 5L * 60L * 1000L
         private const val TIMER_TICK_MS = 250L
@@ -399,6 +615,9 @@ class IslandService : Service(), IslandView.Listener {
         private const val EVENT_MS = 3_500L
         private const val OCEAN_MS = 2_400L
         private const val RIPPLE_MS = 1_100L
+        private const val SNAP_MS = 360L
+        private const val DISMISS_MS = 240L
+        private const val REWIND_MS = 10_000L
         private val TR_LOCALE: Locale = Locale.forLanguageTag("tr-TR")
     }
 }
