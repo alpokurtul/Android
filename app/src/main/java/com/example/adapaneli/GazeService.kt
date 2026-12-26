@@ -72,7 +72,8 @@ class GazeService : LifecycleService() {
         )
     }
 
-    override fun onBind(intent: Intent?): IBinder? = null
+    // LifecycleService.onBind parametresi null olmayan Intent alır; imza buna uymalı.
+    override fun onBind(intent: Intent): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         super.onStartCommand(intent, flags, startId)
