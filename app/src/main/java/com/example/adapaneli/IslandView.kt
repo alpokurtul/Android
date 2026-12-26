@@ -90,12 +90,15 @@ class IslandView(context: Context) : View(context) {
     var timerLabel = ""
     var eventTitle = ""
     var eventValue = ""
+    // Olayın okyanus seviyesi: yalnızca şarj olayında pil yüzdesi, diğerlerinde 0
+    var eventLevel = 0f
     var music: MusicHub.Snapshot? = null
     var expandedW = 360f * density
 
     private val labelTorch = context.getString(R.string.btn_torch)
     private val labelTimer = context.getString(R.string.btn_timer)
     private val labelHint = context.getString(R.string.music_hint)
+    private val timerColor = Color.rgb(77, 163, 255)
 
     private val paint = Paint(Paint.ANTI_ALIAS_FLAG)
     private val fill = Paint(Paint.ANTI_ALIAS_FLAG)
@@ -135,7 +138,8 @@ class IslandView(context: Context) : View(context) {
     fun widthFor(mode: Int): Float = when (mode) {
         MODE_EXPANDED -> expandedW
         MODE_EVENT -> dp(230f)
-        else -> dp(120f)
+        // Zamanlayıcı çalışırken kapalı ada, kalan süreye yer açacak kadar genişler.
+        else -> if (timerActive) dp(160f) else dp(120f)
     }
 
     fun heightFor(mode: Int): Float = when (mode) {
@@ -156,7 +160,7 @@ class IslandView(context: Context) : View(context) {
         MODE_EXPANDED ->
             if (timerActive) EXPANDED_BASE_LEVEL + (1f - EXPANDED_BASE_LEVEL) * timerFraction
             else EXPANDED_BASE_LEVEL
-        MODE_EVENT -> batteryPercent.coerceIn(0, 100) / 100f
+        MODE_EVENT -> eventLevel.coerceIn(0f, 1f)
         else -> 0f
     }
 
@@ -263,13 +267,14 @@ class IslandView(context: Context) : View(context) {
         val m = music
         if (m != null) drawEqualizer(canvas, dp(14f), h / 2f, a, m.playing)
 
-        // Sağ: fener ve zamanlayıcı noktaları.
-        var rx = w - dp(16f)
-        if (torchOn) {
-            drawDot(canvas, rx, h / 2f, Color.rgb(255, 176, 32), a)
-            rx -= dp(12f)
+        // Sağ: kalan süre (zamanlayıcı açıksa), solunda fener noktası (fener açıksa).
+        var rx = w - dp(14f)
+        if (timerActive) {
+            setText(sp(11f), timerColor, a, true, Paint.Align.RIGHT)
+            canvas.drawText(timerLabel, rx, centerBaseline(h / 2f), paint)
+            rx -= paint.measureText(timerLabel) + dp(8f)
         }
-        if (timerActive) drawDot(canvas, rx, h / 2f, Color.rgb(77, 163, 255), a)
+        if (torchOn) drawDot(canvas, rx - dp(3f), h / 2f, Color.rgb(255, 176, 32), a)
     }
 
     private fun drawEqualizer(canvas: Canvas, cx: Float, cy: Float, a: Float, playing: Boolean) {

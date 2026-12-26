@@ -57,6 +57,7 @@ class IslandService : Service(), IslandView.Listener {
     private var ripple: ValueAnimator? = null
     private var snap: ValueAnimator? = null
     private var dismissAnim: ValueAnimator? = null
+    private var widthAnim: ValueAnimator? = null
 
     private var cameraManager: CameraManager? = null
     private var torchId: String? = null
@@ -87,7 +88,8 @@ class IslandService : Service(), IslandView.Listener {
         override fun onReceive(context: Context, intent: Intent) {
             if (intent.action == Intent.ACTION_POWER_CONNECTED) {
                 val pct = readBattery()
-                showEvent(getString(R.string.event_charging), if (pct >= 0) "%$pct" else "")
+                val value = if (pct >= 0) "%$pct" else ""
+                showEvent(getString(R.string.event_charging), value, pct.coerceAtLeast(0) / 100f)
             }
         }
     }
@@ -197,6 +199,8 @@ class IslandService : Service(), IslandView.Listener {
         dismissAnim = null
         transition?.cancel()
         transition = null
+        widthAnim?.cancel()
+        widthAnim = null
         snap?.cancel()
         snap = null
         ripple?.cancel()
@@ -210,6 +214,27 @@ class IslandService : Service(), IslandView.Listener {
     private fun applyLayout() {
         if (!attached) return
         runCatching { wm.updateViewLayout(view, lp) }
+    }
+
+    /**
+     * Kapalı adanın genişliğini zamanlayıcı açılınca ya da kapanınca yumuşakça değiştirir.
+     * Bir geçiş sürüyorsa dokunmaz: geçiş bitince genişlik zaten doğru değere eşitlenir.
+     */
+    private fun syncCollapsedWidth() {
+        if (!attached || view.toMode != IslandView.MODE_COLLAPSED || view.progress < 1f) return
+        val from = lp.width
+        val to = view.widthFor(IslandView.MODE_COLLAPSED).roundToInt()
+        if (from == to) return
+        widthAnim?.cancel()
+        widthAnim = ValueAnimator.ofInt(from, to).apply {
+            duration = WIDTH_MS
+            interpolator = DecelerateInterpolator()
+            addUpdateListener { a ->
+                lp.width = a.animatedValue as Int
+                applyLayout()
+            }
+            start()
+        }
     }
 
     // --- Sürükleyerek kapatma ---
@@ -272,6 +297,8 @@ class IslandService : Service(), IslandView.Listener {
     private fun transitionTo(target: Int) {
         if (!attached) return
         transition?.cancel()
+        widthAnim?.cancel()
+        widthAnim = null
 
         val fromW = lp.width.toFloat()
         val fromH = lp.height.toFloat()
@@ -308,6 +335,10 @@ class IslandService : Service(), IslandView.Listener {
                     if (cancelled) return
                     view.fromMode = view.toMode
                     view.progress = 1f
+                    // Geçiş sırasında zamanlayıcı açılıp kapandıysa boyut burada düzelir.
+                    lp.width = view.widthFor(view.toMode).roundToInt()
+                    lp.height = view.heightFor(view.toMode).roundToInt()
+                    applyLayout()
                     refreshPhase()
                     view.invalidate()
                 }
@@ -369,11 +400,15 @@ class IslandService : Service(), IslandView.Listener {
 
     // --- Olaylar ---
 
-    /** Adayı açar (gerekirse ekrana koyar) ve kısa bir olay gösterir. */
-    private fun showEvent(title: String, value: String) {
+    /**
+     * Adayı açar (gerekirse ekrana koyar) ve kısa bir olay gösterir.
+     * level: olayın okyanus seviyesi (şarjda pil oranı, diğerlerinde 0).
+     */
+    private fun showEvent(title: String, value: String, level: Float = 0f) {
         attachView()
         view.eventTitle = title
         view.eventValue = value
+        view.eventLevel = level
         if (view.toMode != IslandView.MODE_EVENT) {
             transitionTo(IslandView.MODE_EVENT)
         } else {
@@ -477,6 +512,7 @@ class IslandService : Service(), IslandView.Listener {
         view.timerLabel = formatLeft(TIMER_MS)
         handler.removeCallbacks(timerTick)
         handler.post(timerTick)
+        syncCollapsedWidth()
         view.invalidate()
     }
 
@@ -484,6 +520,7 @@ class IslandService : Service(), IslandView.Listener {
         timerEndAt = 0L
         view.timerActive = false
         handler.removeCallbacks(timerTick)
+        syncCollapsedWidth()
         view.invalidate()
     }
 
@@ -578,11 +615,13 @@ class IslandService : Service(), IslandView.Listener {
         MusicHub.onChange = null
         handler.removeCallbacksAndMessages(null)
         transition?.cancel()
+        widthAnim?.cancel()
         ocean?.cancel()
         ripple?.cancel()
         snap?.cancel()
         dismissAnim?.cancel()
         transition = null
+        widthAnim = null
         ocean = null
         ripple = null
         snap = null
@@ -617,6 +656,7 @@ class IslandService : Service(), IslandView.Listener {
         private const val RIPPLE_MS = 1_100L
         private const val SNAP_MS = 360L
         private const val DISMISS_MS = 240L
+        private const val WIDTH_MS = 260L
         private const val REWIND_MS = 10_000L
         private val TR_LOCALE: Locale = Locale.forLanguageTag("tr-TR")
     }
