@@ -140,7 +140,7 @@ class IslandView(context: Context) : View(context) {
         MODE_EXPANDED -> expandedW
         MODE_EVENT -> dp(230f)
         // Zamanlayıcı çalışırken kapalı ada, kalan süreye yer açacak kadar genişler.
-        else -> if (timerActive) dp(160f) else dp(120f)
+        else -> if (timerActive) dp(80f) else dp(60f)
     }
 
     fun heightFor(mode: Int): Float = when (mode) {
