@@ -601,12 +601,12 @@ class IslandService : Service(), IslandView.Listener {
 
     // --- Yardımcılar ---
 
-    /** Durum çubuğunun ortasına denk gelecek şekilde üst boşluk. */
+    /** Durum çubuğunun ortasının biraz yukarısına denk gelecek şekilde üst boşluk (en az 0). */
     private fun topOffset(): Int {
         val id = resources.getIdentifier("status_bar_height", "dimen", "android")
         val bar = if (id > 0) resources.getDimensionPixelSize(id) else dp(24f).roundToInt()
         val collapsed = view.heightFor(IslandView.MODE_COLLAPSED)
-        return maxOf(dp(2f), (bar - collapsed) / 2f).roundToInt()
+        return maxOf(0f, (bar - collapsed) / 2f - dp(3f)).roundToInt()
     }
 
     private fun dp(v: Float): Float = v * resources.displayMetrics.density

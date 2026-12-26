@@ -145,7 +145,7 @@ class IslandView(context: Context) : View(context) {
     fun heightFor(mode: Int): Float = when (mode) {
         MODE_EXPANDED -> dp(EXPANDED_H_DP)
         MODE_EVENT -> dp(56f)
-        else -> dp(36f)
+        else -> dp(30f)
     }
 
     private fun dp(v: Float): Float = v * density
@@ -155,6 +155,9 @@ class IslandView(context: Context) : View(context) {
     private fun a255(a: Float): Int = (a * 255f).toInt().coerceIn(0, 255)
 
     private fun lerp(x: Float, y: Float, t: Float): Float = x + (y - x) * t
+
+    /** Kapalı adada gösterilecek bir şey yoksa (müzik, zamanlayıcı, fener) ada görünmez. */
+    private fun collapsedIdle(): Boolean = music?.playing != true && !timerActive && !torchOn
 
     private fun levelFor(mode: Int): Float = when (mode) {
         MODE_EXPANDED ->
@@ -169,6 +172,8 @@ class IslandView(context: Context) : View(context) {
         val w = width.toFloat()
         val h = height.toFloat()
         if (w <= 0f || h <= 0f) return
+        // Kapalı adada gösterilecek bir şey yoksa hiçbir şey çizilmez; yalnızca dokunma alanı kalır.
+        if (toMode == MODE_COLLAPSED && progress >= 1f && collapsedIdle()) return
 
         rect.set(0f, 0f, w, h)
         val radius = min(h / 2f, dp(36f))
@@ -260,12 +265,11 @@ class IslandView(context: Context) : View(context) {
     }
 
     private fun drawCollapsed(canvas: Canvas, w: Float, h: Float, a: Float) {
-        setText(sp(15f), Color.WHITE, a, true, Paint.Align.CENTER)
-        canvas.drawText(timeText, w / 2f, centerBaseline(h / 2f), paint)
-
-        // Sol: müzik varsa ekolayzır (durunca sönük çubuklar).
-        val m = music
-        if (m != null) drawEqualizer(canvas, dp(14f), h / 2f, a, m.playing)
+        // Müzik çalıyorsa ekolayzır: zamanlayıcı açıksa solda, değilse ortada.
+        if (music?.playing == true) {
+            val cx = if (timerActive) dp(14f) else w / 2f
+            drawEqualizer(canvas, cx, h / 2f, a, true)
+        }
 
         // Sağ: kalan süre (zamanlayıcı açıksa), solunda fener noktası (fener açıksa).
         var rx = w - dp(14f)
@@ -280,14 +284,19 @@ class IslandView(context: Context) : View(context) {
     private fun drawEqualizer(canvas: Canvas, cx: Float, cy: Float, a: Float, playing: Boolean) {
         val barW = dp(2.5f)
         val gap = dp(2f)
-        val maxH = dp(12f)
+        val maxH = dp(14f)
         fill.style = Paint.Style.FILL
         fill.color = Color.WHITE
         fill.alpha = a255(a)
-        for (i in 0 until 3) {
-            val level = if (playing) 0.35f + 0.65f * abs(sin(phase * 2f + i * 2.1f)) else 0.3f
+        for (i in 0 until 4) {
+            // Çubuklar birbirinden farklı hızda ve yükseklikte oynar (ses dalgası gibi).
+            val level = if (playing) {
+                0.25f + 0.75f * abs(sin(phase * 3f + i * 1.9f) * cos(phase * 1.7f + i * 0.7f))
+            } else {
+                0.25f
+            }
             val hgt = maxH * level
-            val x = cx + (i - 1) * (barW + gap)
+            val x = cx + (i - 1.5f) * (barW + gap)
             rect.set(x - barW / 2f, cy - hgt / 2f, x + barW / 2f, cy + hgt / 2f)
             canvas.drawRoundRect(rect, barW / 2f, barW / 2f, fill)
         }

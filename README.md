@@ -6,7 +6,7 @@ ve ön kamerayla göz temasında açılma özellikleri vardır.
 
 ## Özellikler
 
-- **Kapalı hal:** Ortada saat. Müzik çalıyorsa solda ekolayzır. Zamanlayıcı çalışıyorsa adanın sağında kalan süre (mavi, küçük) görünür ve ada biraz genişler. Fener açıksa bu yazının solunda turuncu nokta belirir.
+- **Kapalı hal:** Varsayılan olarak görünmez. Müzik çalarken ortada, sesle oynayan küçük bir ekolayzır belirir (Spotify gibi uygulamalarda da). Zamanlayıcı çalışıyorsa sağda kalan süre (mavi) görünür, solda ekolayzır varsa o da kalır. Fener açıksa süreden solda turuncu nokta belirir. Ekranın üst ortasına dokununca ada anında genişleyerek saati ve kontrolleri gösterir, 8 saniye sonra yeniden gizlenir.
 - **Dokun, aç:** Ada yay gibi büyür, alttan dalgalı bir okyanus yükselir. Tekrar dokununca kapanır.
 - **Sürükleyerek kapatma:** Adayı yukarı çek (ya da hızlı yukarı savur), kaybolur. Bırakırsan yerine geri döner.
   Ada şu durumlarda yeniden gelir: yeni parça başlarsa, şarj takılırsa, zamanlayıcı bitince, göz temasıyla ya da "Paneli başlat" düğmesiyle.
